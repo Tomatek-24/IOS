@@ -1,0 +1,302 @@
+#!/bin/bash
+
+# Výchozí adresář se zaváděcími položkami
+BOOT_DIR="/boot/loader/entries"
+
+# Zpracování globálního argumentu -b
+if [[ "$1" == "-b" ]]; then
+    BOOT_DIR="$2"
+    shift 2
+fi
+
+# Kontrola existence adresáře
+if [ ! -d "$BOOT_DIR" ]; then
+    echo "Chyba: Adresář $BOOT_DIR neexistuje." >&2
+    exit 1
+fi
+
+# Výpis všech zaváděcích položek
+list_entries() {
+    local sort_flag="none"
+    local kernel_filter=""
+    local title_filter=""
+
+    while getopts "fsk:t:" opt; do
+        case "$opt" in
+        f) sort_flag="filename" ;;
+        s) sort_flag="sort-key" ;;
+        k) kernel_filter="$OPTARG" ;;
+        t) title_filter="$OPTARG" ;;
+        *)
+            echo "Neplatná volba" >&2
+            exit 1
+            ;;
+        esac
+    done
+
+    declare -A entries
+    declare -A sort_keys
+
+    shopt -s nullglob
+    files=("$BOOT_DIR"/*.conf)
+    shopt -u nullglob
+
+    for file in "${files[@]}"; do
+        [ -f "$file" ] || continue
+
+        title=$(grep -E '^title[[:space:]]+' "$file" | sed -E 's/^title[[:space:]]+//' | tr -d '\r\t' | xargs)
+        version=$(grep -E '^version[[:space:]]+' "$file" | sed -E 's/^version[[:space:]]+//' | tr -d '\r\t' | xargs)
+        linux=$(grep -E '^linux[[:space:]]+' "$file" | sed -E 's/^linux[[:space:]]+//' | tr -d '\r\t' | xargs)
+        sort_key=$(grep -E '^sort-key[[:space:]]+' "$file" | sed -E 's/^sort-key[[:space:]]+//' | tr -d '\r\t' | xargs)
+
+        [[ -z "$sort_key" ]] && sort_key="zzzzzzzz"
+
+        if [[ -n "$kernel_filter" ]] && ! [[ "$linux" =~ $kernel_filter ]]; then
+            continue
+        fi
+        if [[ -n "$title_filter" ]] && ! grep -qE "$title_filter" <<<"$title"; then
+            continue
+        fi
+
+        entries["$file"]="$title ($version, $linux)"
+        sort_keys["$file"]="$sort_key"
+    done
+
+    [[ ${#entries[@]} -eq 0 ]] && exit 0
+
+    local sorted_files=()
+    case "$sort_flag" in
+    filename)
+        mapfile -t sorted_files < <(for f in "${!entries[@]}"; do
+            echo "$(basename "$f")|$f"
+        done | sort | cut -d'|' -f2)
+        ;;
+    sort-key)
+        mapfile -t sorted_files < <(
+            for f in "${!entries[@]}"; do
+                printf "%s\t%s\n" "${sort_keys[$f]}" "$f"
+            done | sort -k1,1 -k2,2 | cut -f2
+        )
+        ;;
+    *)
+        sorted_files=("${!entries[@]}")
+        ;;
+    esac
+
+    for file in "${sorted_files[@]}"; do
+        echo "${entries[$file]}"
+    done
+}
+
+
+remove_entry() {
+    local title_regex="$1"
+    local removed=false
+
+    for file in "$BOOT_DIR"/*.conf; do
+        [ -f "$file" ] || continue
+        title=$(grep -E '^title\s+' "$file" | cut -d' ' -f2-)
+
+        if [[ "$title" =~ $title_regex ]]; then
+            rm "$file"
+            echo "Odstraněn záznam: $file"
+            removed=true
+        fi
+    done
+
+    $removed || echo "Žádné položky neodpovídají regexu: $title_regex"
+}
+
+show_default() {
+    local file_only=false
+
+    while getopts "f" opt; do
+        case "$opt" in
+        f) file_only=true ;;
+        *)
+            echo "Neplatná volba" >&2
+            exit 1
+            ;;
+        esac
+    done
+
+    local default_file=""
+    for file in "$BOOT_DIR"/*.conf; do
+        [ -f "$file" ] || continue
+        if grep -q '^vutfit_default y' "$file"; then
+            default_file="$file"
+            break
+        fi
+    done
+
+    if [[ -z "$default_file" ]]; then
+        echo "Výchozí položka nenalezena." >&2
+        exit 1
+    fi
+
+    $file_only && echo "$default_file" || cat "$default_file"
+}
+
+make_default() {
+    local entry_file="$1"
+
+    [[ -z "$entry_file" ]] && {
+        echo "Chyba: Nebyla zadána cesta k souboru položky." >&2
+        exit 1
+    }
+
+    [[ ! -f "$entry_file" ]] && {
+        echo "Chyba: Soubor '$entry_file' neexistuje." >&2
+        exit 1
+    }
+
+    for file in "$BOOT_DIR"/*.conf; do
+        [ -f "$file" ] || continue
+        sed -i 's/^vutfit_default y$/vutfit_default n/' "$file"
+    done
+
+    if grep -q '^vutfit_default n' "$entry_file"; then
+        sed -i 's/^vutfit_default n$/vutfit_default y/' "$entry_file"
+    else
+        echo "vutfit_default y" >>"$entry_file"
+    fi
+}
+
+duplicate_entry() {
+    local entry_file=""
+    local kernel_path=""
+    local initramfs_path=""
+    local new_title=""
+    local -a cmdline_add=()
+    local -a cmdline_remove=()
+    local destination=""
+    local make_default=false
+
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+        -k)
+            shift
+            kernel_path="$1"
+            ;;
+        -i)
+            shift
+            initramfs_path="$1"
+            ;;
+        -t)
+            shift
+            new_title="$1"
+            ;;
+        -a)
+            shift
+            cmdline_add+=("$1")
+            ;;
+        -r)
+            shift
+            cmdline_remove+=("$1")
+            ;;
+        -d)
+            shift
+            destination="$1"
+            ;;
+        --make-default) make_default=true ;;
+        *)
+            [[ -z "$entry_file" ]] && entry_file="$1" || {
+                echo "Neznámý parametr: $1" >&2
+                exit 1
+            }
+            ;;
+        esac
+        shift
+    done
+
+    if [[ -z "$entry_file" ]]; then
+        for file in "$BOOT_DIR"/*.conf; do
+            [ -f "$file" ] || continue
+            if grep -q '^vutfit_default y' "$file"; then
+                entry_file="$file"
+                break
+            fi
+        done
+
+        [[ -z "$entry_file" ]] && {
+            echo "Chyba: Nebyl nalezen žádný výchozí záznam a nebyl zadán vstupní soubor." >&2
+            exit 1
+        }
+    fi
+
+    local base_name
+    base_name="$(basename "$entry_file" .conf)"
+    local copy_suffix="-copy"
+    local counter=1
+    destination="${destination:-$BOOT_DIR/${base_name}${copy_suffix}.conf}"
+    while [[ -e "$destination" ]]; do
+        destination="$BOOT_DIR/${base_name}${copy_suffix}${counter}.conf"
+        ((counter++))
+    done
+
+    cp "$entry_file" "$destination"
+
+    [[ -n "$kernel_path" ]] && sed -i "s|^linux .*|linux $kernel_path|" "$destination"
+    [[ -n "$initramfs_path" ]] && sed -i "s|^initrd .*|initrd $initramfs_path|" "$destination"
+    [[ -n "$new_title" ]] && sed -i "s|^title .*|title $new_title|" "$destination"
+
+    if grep -q '^options ' "$destination"; then
+        original_options=$(grep '^options ' "$destination")
+    else
+        original_options="options"
+    fi
+    updated_options="$original_options"
+
+    for arg in "${cmdline_add[@]}"; do
+        grep -qE "(^| )$arg( |\$)" <<<"$updated_options" || updated_options+=" $arg"
+    done
+
+    for arg in "${cmdline_remove[@]}"; do
+        updated_options=$(sed "s/ $arg\([[:space:]]\|\$\)//g" <<<"$updated_options")
+    done
+
+    sed -i "s|^options .*|$updated_options|" "$destination"
+
+    if $make_default; then
+        for file in "$BOOT_DIR"/*.conf; do
+            [ -f "$file" ] || continue
+            sed -i 's/^vutfit_default y$/vutfit_default n/' "$file"
+        done
+
+        if grep -q '^vutfit_default ' "$destination"; then
+            sed -i 's/^vutfit_default .*/vutfit_default y/' "$destination"
+        else
+            echo "vutfit_default y" >>"$destination"
+        fi
+    fi
+
+    echo "Duplikovaná položka byla vytvořena: $destination"
+}
+
+# Hlavní program
+case "$1" in
+list)
+    shift
+    list_entries "$@"
+    ;;
+remove)
+    shift
+    remove_entry "$1"
+    ;;
+show-default)
+    shift
+    show_default "$@"
+    ;;
+make-default)
+    shift
+    make_default "$@"
+    ;;
+duplicate)
+    shift
+    duplicate_entry "$@"
+    ;;
+*)
+    echo "Použití: $0 [-b path] {list [-f|-s] [-k regex] [-t regex] | remove <title-regex> | show-default [-f] | make-default <file-path> | duplicate [options]}" >&2
+    exit 1
+    ;;
+esac

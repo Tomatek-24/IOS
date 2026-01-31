@@ -1,0 +1,48 @@
+1: P: started
+2: N 1: started
+3: P: arrived to 0
+4: P: leaving 0
+5: N 1: arrived to 1
+6: N 2: started
+7: N 3: started
+8: P: arrived to 1
+9: N 2: arrived to 1
+10: N 1: boarding
+11: N 4: started
+12: N 3: arrived to 1
+13: P: leaving 1
+14: N 4: arrived to 1
+15: O 1: started
+16: P: arrived to 0
+17: O 2: started
+18: O 1: arrived to 1
+19: N 1: leaving in 0
+20: P: leaving 0
+21: O 2: arrived to 1
+22: O 3: started
+23: P: arrived to 1
+24: O 1: boarding
+25: O 4: started
+26: O 2: boarding
+27: N 3: boarding
+28: N 2: boarding
+29: P: leaving 1
+30: O 4: arrived to 1
+31: O 3: arrived to 1
+32: O 2: leaving in 0
+33: N 3: leaving in 0
+34: P: arrived to 0
+35: P: leaving 0
+36: O 1: leaving in 0
+37: P: arrived to 1
+38: O 4: boarding
+39: N 4: boarding
+40: O 3: boarding
+41: O 4: leaving in 0
+42: P: leaving 1
+43: O 3: leaving in 0
+44: N 4: leaving in 0
+45: P: arrived to 0
+46: P: leaving 0
+47: N 2: leaving in 0
+48: P: finish

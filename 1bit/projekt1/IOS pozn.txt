@@ -1,0 +1,31 @@
+opt. ./xtf.sh ...
+
+-h
+[user][file]
+list [user][file]
+-c [currency][user][file]
+list-currency [user][file]
+status [user][file]
+-b [date] status [user][file]
+-a [date] b- [date] status [user][file]
+profit [user][file]
+
+????????????????????????????????????????
+More logs
+
+status [user][file][file].gz -dunno what this is
+
+#!/bin/bash
+
+# Prompt the user for filtering criteria
+echo "Enter filtering criteria:"
+read -p "Name: " name
+read -p "Date (YYYY-MM-DD): " date
+read -p "Currency: " currency
+
+# Filter the log file based on the provided criteria
+filtered_data=$(grep -E "$name;$date;$currency" logfile.log)
+
+# Print the filtered data to the terminal
+echo "$filtered_data"
+
